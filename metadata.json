@@ -1,0 +1,8 @@
+{
+  "name": "ZOOM LINK",
+  "description": "Real-time online meeting hub with synchronized Zoom access details and a secure administrator dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,113 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny all reads and writes
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email == 'addpro.davaodeoro@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidMeetingSettings(data) {
+      return data.keys().hasAll(['topic', 'zoomUrl', 'meetingId', 'passcode', 'updatedAt'])
+        && data.keys().hasOnly(['topic', 'zoomUrl', 'meetingId', 'passcode', 'updatedAt'])
+        && data.topic is string
+        && data.topic.size() >= 3
+        && data.topic.size() <= 140
+        && data.zoomUrl is string
+        && data.zoomUrl.size() >= 20
+        && data.zoomUrl.size() <= 500
+        && data.zoomUrl.matches('^https://([a-zA-Z0-9-]+\\.)?zoom\\.us/(j|wc/join|my)/[a-zA-Z0-9?=&_\\-./]+$')
+        && data.meetingId is string
+        && data.meetingId.size() >= 5
+        && data.meetingId.size() <= 32
+        && data.meetingId.matches('^[0-9 -]{5,32}$')
+        && data.passcode is string
+        && data.passcode.size() >= 1
+        && data.passcode.size() <= 32
+        && data.passcode.matches('^[a-zA-Z0-9@#*_\\-]{1,32}$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'mustChangePassword', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'mustChangePassword', 'updatedAt'])
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 254
+        && data.role is string
+        && data.role == 'admin'
+        && data.mustChangePassword is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Public Meeting Settings Singleton (/meeting_settings/main) ---
+    match /meeting_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidMeetingSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'main'
+        && isValidMeetingSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'zoomUrl', 'meetingId', 'passcode', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // --- Administrator Profiles (/admins/{userId}) ---
+    match /admins/{userId} {
+      allow get: if isAdmin()
+        && isValidId(userId)
+        && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAdminUser(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAdminUser(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'updatedAt'])
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

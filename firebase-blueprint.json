@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "MeetingSettings": {
+      "title": "MeetingSettings",
+      "description": "Synchronized live prayer meeting connection details displayed on the public landing page.",
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string",
+          "description": "Current prayer meeting topic displayed prominently to visitors.",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "zoomUrl": {
+          "type": "string",
+          "description": "Validated HTTPS Zoom meeting URL.",
+          "minLength": 20,
+          "maxLength": 500,
+          "pattern": "^https://([a-zA-Z0-9-]+\\.)?zoom\\.us/(j|wc/join|my)/[a-zA-Z0-9?=&_\\-./]+$"
+        },
+        "meetingId": {
+          "type": "string",
+          "description": "Zoom Meeting ID formatted for display and quick copy.",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^[0-9 -]{5,32}$"
+        },
+        "passcode": {
+          "type": "string",
+          "description": "Zoom meeting passcode.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9@#*_\\-]{1,32}$"
+        },
+        "zoomAccountId": {
+          "type": "string",
+          "description": "Zoom Server-to-Server OAuth Account ID.",
+          "maxLength": 128
+        },
+        "zoomClientId": {
+          "type": "string",
+          "description": "Zoom Server-to-Server OAuth Client ID.",
+          "maxLength": 128
+        },
+        "zoomClientSecret": {
+          "type": "string",
+          "description": "Zoom Server-to-Server OAuth Client Secret.",
+          "maxLength": 128
+        },
+        "zoomWebhookSecret": {
+          "type": "string",
+          "description": "Zoom Webhook Secret Token for signature verification.",
+          "maxLength": 128
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of the last successful Zoom PMI synchronization."
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["success", "error", "idle", "warning"],
+          "description": "Current status of Zoom synchronization."
+        },
+        "lastSyncError": {
+          "type": "string",
+          "description": "Detailed error message if the last synchronization failed."
+        },
+        "passcodeWarning": {
+          "type": "boolean",
+          "description": "Indicates whether Zoom API omitted the passcode during sync."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last administrator update."
+        }
+      },
+      "required": ["topic", "zoomUrl", "meetingId", "passcode", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator security profile and first-login password rotation flag.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Authoritative role identifier."
+        },
+        "mustChangePassword": {
+          "type": "boolean",
+          "description": "Forces password change before accessing the dashboard when true."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile or password update."
+        }
+      },
+      "required": ["email", "role", "mustChangePassword", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/meeting_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MeetingSettings" },
+      "description": "Singleton meeting configuration document at /meeting_settings/main."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Administrator authorization and password-rotation state indexed by Firebase Auth UID."
+    }
+  }
+}
