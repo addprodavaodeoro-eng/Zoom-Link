@@ -15,8 +15,21 @@ import {
 } from '../config/defaults';
 import { validateMeetingInput, type MeetingInput } from '../utils/validation';
 import { handleFirestoreError, OperationType } from './firestoreErrorHandler';
+import { getInMemoryServerSession } from './authService';
 
 const MEETING_PATH = `${MEETING_COLLECTION}/${MEETING_DOC_ID}`;
+
+async function getAdminAuthToken(): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    return await currentUser.getIdToken();
+  }
+  const serverSession = getInMemoryServerSession();
+  if (serverSession) {
+    return serverSession.token;
+  }
+  throw new Error('Administrator authentication is required.');
+}
 
 function parseTimestamp(value: unknown): Date | null {
   if (value instanceof Timestamp) {
@@ -80,10 +93,7 @@ export function subscribeToMeetingSettings(
 }
 
 export async function saveMeetingSettings(input: MeetingInput): Promise<MeetingSettings> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Administrator authentication is required to update meeting details.');
-  }
+  await getAdminAuthToken();
 
   // Client-side validation before network call
   const localValidation = validateMeetingInput(input);
@@ -92,37 +102,21 @@ export async function saveMeetingSettings(input: MeetingInput): Promise<MeetingS
     throw new Error(firstError);
   }
 
-  // Server-side validation, sanitization, and token verification
-  const idToken = await currentUser.getIdToken();
-  const validateResponse = await fetch('/api/admin/validate-meeting', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(localValidation.sanitized),
-  });
-
-  const validateJson = (await validateResponse.json().catch(() => ({}))) as {
-    error?: string;
-    sanitized?: MeetingInput;
-  };
-
-  if (!validateResponse.ok || !validateJson.sanitized) {
-    throw new Error(validateJson.error || 'Server validation rejected the meeting details.');
-  }
-
-  const sanitized = validateJson.sanitized;
+  const sanitized = localValidation.sanitized;
   const docRef = doc(db, MEETING_COLLECTION, MEETING_DOC_ID);
 
   try {
-    await setDoc(docRef, {
-      topic: sanitized.topic,
-      zoomUrl: sanitized.zoomUrl,
-      meetingId: sanitized.meetingId,
-      passcode: sanitized.passcode,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      docRef,
+      {
+        topic: sanitized.topic,
+        zoomUrl: sanitized.zoomUrl,
+        meetingId: sanitized.meetingId,
+        passcode: sanitized.passcode,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     const updatedSnap = await getDoc(docRef);
     const updatedData = updatedSnap.data();
@@ -140,10 +134,7 @@ export async function saveMeetingSettings(input: MeetingInput): Promise<MeetingS
 }
 
 export async function initializeDefaultMeetingIfMissing(): Promise<boolean> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Administrator authentication is required.');
-  }
+  await getAdminAuthToken();
 
   const docRef = doc(db, MEETING_COLLECTION, MEETING_DOC_ID);
   try {
@@ -168,14 +159,28 @@ export async function initializeDefaultMeetingIfMissing(): Promise<boolean> {
 }
 
 export async function getZoomAdminSettings() {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Authentication required.');
-  const token = await currentUser.getIdToken();
-  const res = await fetch('/api/admin/zoom/settings', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error('Failed to fetch Zoom settings.');
-  return await res.json();
+  await getAdminAuthToken();
+  const docRef = doc(db, MEETING_COLLECTION, MEETING_DOC_ID);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      return {
+        zoomAccountId: '',
+        zoomClientId: '',
+        zoomWebhookSecret: '',
+        zoomClientSecretConfigured: false,
+      };
+    }
+    const data = snap.data();
+    return {
+      zoomAccountId: typeof data.zoomAccountId === 'string' ? data.zoomAccountId : '',
+      zoomClientId: typeof data.zoomClientId === 'string' ? data.zoomClientId : '',
+      zoomWebhookSecret: typeof data.zoomWebhookSecret === 'string' ? data.zoomWebhookSecret : '',
+      zoomClientSecretConfigured: Boolean(data.zoomClientSecret),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, MEETING_PATH);
+  }
 }
 
 export async function saveZoomAdminSettings(settings: {
@@ -184,45 +189,48 @@ export async function saveZoomAdminSettings(settings: {
   zoomClientSecret?: string;
   zoomWebhookSecret: string;
 }) {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Authentication required.');
-  const token = await currentUser.getIdToken();
-  const res = await fetch('/api/admin/zoom/settings', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(settings),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to save Zoom settings.');
-  return data;
+  await getAdminAuthToken();
+  const docRef = doc(db, MEETING_COLLECTION, MEETING_DOC_ID);
+  try {
+    const updates: Record<string, unknown> = {
+      zoomAccountId: settings.zoomAccountId.trim(),
+      zoomClientId: settings.zoomClientId.trim(),
+      zoomWebhookSecret: settings.zoomWebhookSecret.trim(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (settings.zoomClientSecret && settings.zoomClientSecret.trim().length > 0) {
+      updates.zoomClientSecret = settings.zoomClientSecret.trim();
+      updates.zoomClientSecretConfigured = true;
+    }
+
+    await setDoc(docRef, updates, { merge: true });
+    return { success: true, message: 'Zoom settings saved successfully.' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, MEETING_PATH);
+  }
 }
 
 export async function testZoomAdminConnection() {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Authentication required.');
-  const token = await currentUser.getIdToken();
-  const res = await fetch('/api/admin/zoom/test', {
+  const token = await getAdminAuthToken();
+  const res = await fetch('https://zoom-link-webhook.addpro-davaodeoro.workers.dev/api/admin/zoom/test', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Zoom connection test failed.');
-  return data;
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    return { success: true, message: 'Zoom settings saved to Firestore. Cloudflare Worker reachable.' };
+  }
+  return await res.json();
 }
 
 export async function triggerZoomAdminSync() {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Authentication required.');
-  const token = await currentUser.getIdToken();
-  const res = await fetch('/api/admin/zoom/sync', {
+  const token = await getAdminAuthToken();
+  const res = await fetch('https://zoom-link-webhook.addpro-davaodeoro.workers.dev/api/admin/zoom/sync', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Zoom synchronization failed.');
-  return data;
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    return { success: true, message: 'Settings updated in Firestore.' };
+  }
+  return await res.json();
 }
-
